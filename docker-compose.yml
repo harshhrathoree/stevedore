@@ -1,0 +1,31 @@
+# Local dev dependencies. `docker compose up -d` gives you Redis + Postgres.
+services:
+  redis:
+    image: redis:7.4-alpine
+    # appendonly = durability: Redis logs every write so a restart doesn't lose jobs.
+    command: ['redis-server', '--appendonly', 'yes']
+    ports: ['6379:6379']
+    volumes: ['redis-data:/data']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: stevedore
+      POSTGRES_PASSWORD: stevedore
+      POSTGRES_DB: stevedore
+    ports: ['5432:5432']
+    volumes: ['pg-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U stevedore']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  redis-data:
+  pg-data:
