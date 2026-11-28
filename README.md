@@ -12,14 +12,14 @@ A reliable distributed job queue built from scratch in **Node.js + TypeScript**,
 | ----- | -------------------------------------------------------- | -------- |
 | 0     | Foundations (tooling, config, logging, health, CI)       | **Done** |
 | 1     | Core queue (job model, atomic enqueue/claim, worker)     | **Done** |
-| 2     | Reliability (leases, heartbeats, retries, DLQ)           | Planned  |
+| 2     | Reliability (leases, heartbeats, retries, DLQ)           | **Done** |
 | 3     | Scheduling (delay, priority, concurrency, idempotency)   | Planned  |
 | 4     | Durability (Postgres history, reconciliation, query API) | Planned  |
 | 5     | Observability (Prometheus, Grafana, correlation ids)     | Planned  |
 | 6     | Chaos and load (k6, kill-worker, restart-Redis)          | Planned  |
 | 7     | Production hardening (auth, images, docs, v1.0)          | Planned  |
 
-**Known limitation after Phase 1:** if a worker is killed mid-job, that job stays `active` forever. Phase 2 (leases and a reaper) fixes this. Until then delivery is not crash-safe.
+**Delivery guarantee:** at-least-once. A worker killed mid-job loses its lease, and another worker re-runs the job, so handlers should be idempotent. Late results from a presumed-dead worker are rejected by a fencing token.
 
 ## Tech stack
 
@@ -42,21 +42,36 @@ curl localhost:3000/jobs/<id>
 curl localhost:3000/queue/stats
 ```
 
-Built-in demo handlers (`apps/worker/src/handlers.ts`): `echo`, `sleep` (`{"ms": 100}`), `boom` (always fails).
+Built-in demo handlers (`apps/worker/src/handlers.ts`): `echo`, `sleep` (`{"ms": 100}`), `boom` (retries, then dead), `flaky` (fails once, then succeeds), `invalid` (non-retryable, straight to the DLQ).
 
 ## API
 
-| Method | Path            | Result                                                   |
-| ------ | --------------- | -------------------------------------------------------- |
-| POST   | `/jobs`         | `202` + job. Body: `{ "name": string, "payload"?: any }` |
-| GET    | `/jobs/:id`     | `200` job, `404` if unknown or expired                   |
-| GET    | `/queue/stats`  | `{ queue, waiting, active }`                             |
-| GET    | `/health/live`  | Process is alive                                         |
-| GET    | `/health/ready` | `200`, or `503` if Redis/Postgres is down                |
+| Method | Path               | Result                                                                          |
+| ------ | ------------------ | ------------------------------------------------------------------------------- |
+| POST   | `/jobs`            | `202` + job. Body: `{ "name": string, "payload"?: any, "maxAttempts"?: 1..20 }` |
+| GET    | `/jobs/:id`        | `200` job, `404` if unknown or expired                                          |
+| GET    | `/queue/stats`     | `{ queue, waiting, active, delayed, dead }`                                     |
+| GET    | `/dead`            | `{ count, jobs }`, newest first (`?limit=` 1..200)                              |
+| POST   | `/dead/:id/replay` | `202` back to `waiting` with fresh attempts, `404` if not dead                  |
+| DELETE | `/dead/:id`        | `204` permanently removed, `404` if not dead                                    |
+| GET    | `/health/live`     | Process is alive                                                                |
+| GET    | `/health/ready`    | `200`, or `503` if Redis/Postgres is down                                       |
 
 Errors are JSON: `{ "error": "validation_error" \| "not_found" \| "bad_request" \| "internal_error", "message": string }`.
 
 Full request and response examples, error formats and a manual test checklist are in [API.md](API.md).
+
+## Configuration (environment variables)
+
+| Variable                  | Default | Meaning                                                      |
+| ------------------------- | ------- | ------------------------------------------------------------ |
+| `LEASE_MS`                | 30000   | How long a claim lasts without a heartbeat                   |
+| `MAINTENANCE_INTERVAL_MS` | 1000    | How often a worker promotes retries and reaps expired leases |
+| `JOB_MAX_ATTEMPTS`        | 3       | Default total tries per job (override with `maxAttempts`)    |
+| `RETRY_BASE_DELAY_MS`     | 1000    | First retry waits up to this; doubles each attempt           |
+| `RETRY_MAX_DELAY_MS`      | 60000   | Cap on the backoff (must be at least the base)               |
+
+The rest (`PORT`, `REDIS_URL`, `WORKER_CONCURRENCY`...) are listed in `.env.example`.
 
 ## Scripts
 
@@ -77,7 +92,9 @@ Full request and response examples, error formats and a manual test checklist ar
 | -------------------------------------- | -------------------------------------------------------------------------- |
 | `packages/queue-core/src/job.ts`       | Job type, status list and `parseJob` (Redis strings -> typed Job via Zod)  |
 | `packages/queue-core/src/keys.ts`      | Redis key layout and queue-name validation (hash tags)                     |
-| `packages/queue-core/src/scripts.ts`   | The Lua scripts: atomic enqueue, claim, finish                             |
+| `packages/queue-core/src/scripts.ts`   | The Lua scripts: enqueue, claim, heartbeat, complete, fail, reap, DLQ      |
+| `packages/queue-core/src/backoff.ts`   | Exponential backoff with jitter (pure function)                            |
+| `packages/queue-core/src/options.ts`   | Config -> `Queue` options                                                  |
 | `packages/queue-core/src/queue.ts`     | `Queue` class: typed facade over the scripts                               |
 | `packages/queue-core/src/*.test.ts`    | Unit tests; `queue.int.test.ts` runs against real Redis                    |
 | `packages/shared/src/config.ts`        | Zod-validated environment configuration                                    |
@@ -87,9 +104,11 @@ Full request and response examples, error formats and a manual test checklist ar
 | `apps/api/src/index.ts`                | API entrypoint: wiring and shutdown                                        |
 | `apps/api/src/app.ts`                  | `buildApp()` factory + central error handler                               |
 | `apps/api/src/routes/health.ts`        | Liveness and readiness probes                                              |
-| `apps/api/src/routes/jobs.ts`          | Submit job, get job, queue stats                                           |
+| `apps/api/src/routes/jobs.ts`          | Submit job, get job, queue stats, dead-letter queue                        |
 | `apps/worker/src/index.ts`             | Worker entrypoint: wiring and shutdown                                     |
-| `apps/worker/src/worker.ts`            | `Worker` class: concurrent claim -> handle -> ack loops                    |
+| `apps/worker/src/worker.ts`            | `Worker`: claim loops, heartbeats, lease-loss abort, maintenance loop      |
+| `apps/worker/src/errors.ts`            | `NonRetryableError` for handlers                                           |
+| `apps/worker/src/chaos.int.test.ts`    | Kills real worker processes with SIGKILL and checks recovery               |
 | `apps/worker/src/handlers.ts`          | Job-name -> function registry (demo handlers)                              |
 | `tsconfig.base.json`, `tsconfig.json`  | Strict compiler options; project-reference solution file                   |
 | `eslint.config.js`, `.prettierrc.json` | Lint and format rules                                                      |

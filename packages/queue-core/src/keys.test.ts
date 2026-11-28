@@ -6,6 +6,8 @@ describe('queueKeys', () => {
     const keys = queueKeys('emails');
     expect(keys.waiting).toBe('stevedore:{emails}:waiting');
     expect(keys.active).toBe('stevedore:{emails}:active');
+    expect(keys.delayed).toBe('stevedore:{emails}:delayed');
+    expect(keys.dead).toBe('stevedore:{emails}:dead');
     expect(keys.jobPrefix).toBe('stevedore:{emails}:job:');
   });
 });

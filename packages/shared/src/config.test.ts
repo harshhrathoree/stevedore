@@ -35,4 +35,21 @@ describe('loadConfig', () => {
   it('rejects a queue name that could break Redis key syntax', () => {
     expect(() => loadConfig({ WORKER_QUEUE: 'a:b{c}' })).toThrow(/WORKER_QUEUE/);
   });
+
+  it('applies reliability defaults', () => {
+    const config = loadConfig({});
+    expect(config.LEASE_MS).toBe(30_000);
+    expect(config.JOB_MAX_ATTEMPTS).toBe(3);
+    expect(config.MAINTENANCE_INTERVAL_MS).toBe(1000);
+  });
+
+  it('rejects a lease shorter than 1 second', () => {
+    expect(() => loadConfig({ LEASE_MS: '500' })).toThrow(/LEASE_MS/);
+  });
+
+  it('rejects a retry max delay smaller than the base delay', () => {
+    expect(() => loadConfig({ RETRY_BASE_DELAY_MS: '5000', RETRY_MAX_DELAY_MS: '1000' })).toThrow(
+      /RETRY_MAX_DELAY_MS/,
+    );
+  });
 });
