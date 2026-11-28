@@ -1,16 +1,20 @@
 import { z } from 'zod';
 
 /**
- * Job lifecycle (Phase 1):
+ * Job lifecycle (Phase 2):
  *
- *   waiting --claim--> active --complete--> completed
- *                         \--fail-------->  failed
+ *   waiting --claim--> active --complete--------------------> completed
+ *      ^                 |
+ *      |                 +--fail / lease expired, tries left--> delayed --due--> waiting
+ *      |                 |
+ *      |                 +--fail / lease expired, no tries----> dead  (the DLQ)
+ *      +-------------------------- replay ------------------------+
  *
- * Phase 2 adds retry edges (active -> waiting) and a dead-letter state.
+ * `failed` is gone: a failure is either a retry (`delayed`) or terminal (`dead`).
  * The legal transitions are enforced inside the Lua scripts, because that is the
  * only place where "check the current state, then change it" can be atomic.
  */
-export const JOB_STATUSES = ['waiting', 'active', 'completed', 'failed'] as const;
+export const JOB_STATUSES = ['waiting', 'active', 'delayed', 'completed', 'dead'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
 /** A JSON string -> parsed value, reported as a validation issue (not a throw) if malformed. */
@@ -35,10 +39,18 @@ const jobSchema = z.object({
   payload: jsonString,
   status: z.enum(JOB_STATUSES),
   attempts: z.coerce.number().int().nonnegative(),
+  maxAttempts: z.coerce.number().int().positive(),
   createdAt: z.coerce.number(),
   startedAt: z.coerce.number().optional(),
   finishedAt: z.coerce.number().optional(),
+  /** When a `delayed` job becomes ready again. */
+  nextRunAt: z.coerce.number().optional(),
+  /** While `active`: the lease deadline. The job is reclaimed if it passes. */
+  leaseExpiresAt: z.coerce.number().optional(),
+  /** Fencing token of the CURRENT claim. Only its holder may heartbeat or finish. */
+  token: z.string().optional(),
   result: jsonString.optional(),
+  /** Message of the most recent failure (kept while the job waits for its retry). */
   error: z.string().optional(),
 });
 

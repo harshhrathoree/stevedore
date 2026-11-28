@@ -6,10 +6,14 @@ export const queueNameSchema = z
   .regex(/^[A-Za-z0-9_-]{1,64}$/, 'queue name must be 1-64 chars of letters, digits, _ or -');
 
 export interface QueueKeys {
-  /** LIST of job ids waiting to be claimed (LPUSH to add, RPOP to take = FIFO). */
+  /** LIST of job ids ready to be claimed (LPUSH to add, RPOP to take = FIFO). */
   waiting: string;
-  /** SET of job ids currently being processed. */
+  /** ZSET: job id -> lease deadline (ms). Expired scores mean the worker is presumed dead. */
   active: string;
+  /** ZSET: job id -> time (ms) the job becomes ready again after a failed attempt. */
+  delayed: string;
+  /** ZSET: job id -> time (ms) it died. This is the dead-letter queue. */
+  dead: string;
   /** Prefix; the hash for a job is `${jobPrefix}${id}`. */
   jobPrefix: string;
 }
@@ -21,5 +25,11 @@ export interface QueueKeys {
  */
 export function queueKeys(queue: string): QueueKeys {
   const base = `stevedore:{${queue}}`;
-  return { waiting: `${base}:waiting`, active: `${base}:active`, jobPrefix: `${base}:job:` };
+  return {
+    waiting: `${base}:waiting`,
+    active: `${base}:active`,
+    delayed: `${base}:delayed`,
+    dead: `${base}:dead`,
+    jobPrefix: `${base}:job:`,
+  };
 }
