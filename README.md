@@ -56,6 +56,8 @@ Built-in demo handlers (`apps/worker/src/handlers.ts`): `echo`, `sleep` (`{"ms":
 
 Errors are JSON: `{ "error": "validation_error" \| "not_found" \| "bad_request" \| "internal_error", "message": string }`.
 
+Full request and response examples, error formats and a manual test checklist are in [API.md](API.md).
+
 ## Scripts
 
 | Command              | What it does                                   |
@@ -96,6 +98,7 @@ Errors are JSON: `{ "error": "validation_error" \| "not_found" \| "bad_request" 
 | `.husky/`, `commitlint.config.js`      | Git hooks: lint-staged on commit, Conventional Commits enforced            |
 | `docker-compose.yml`                   | Local Redis (AOF on) and Postgres                                          |
 | `.github/workflows/ci.yml`             | CI with a Redis service: lint, format, typecheck, unit, integration, build |
+| `API.md`                               | Endpoint reference with real responses and a manual test checklist         |
 | `docs/learn/`                          | Per-phase learning notes                                                   |
 
 See [FLOW.md](FLOW.md) for how the pieces interact at runtime.
