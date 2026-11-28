@@ -1,4 +1,4 @@
-import { Queue } from '@stevedore/queue-core';
+import { Queue, queueOptionsFromConfig } from '@stevedore/queue-core';
 import {
   createLogger,
   createPgPool,
@@ -21,10 +21,7 @@ pgPool.on('error', (err) => {
   logger.error({ err }, 'postgres pool error');
 });
 
-const queue = new Queue(redis, {
-  name: config.WORKER_QUEUE,
-  retentionSeconds: config.JOB_RETENTION_SECONDS,
-});
+const queue = new Queue(redis, queueOptionsFromConfig(config));
 
 const app = await buildApp({ logger, redis, pgPool, queue });
 
