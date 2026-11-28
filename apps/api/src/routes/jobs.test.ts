@@ -92,6 +92,14 @@ describe('job routes', () => {
     expect(res.json()).toMatchObject({ id: ID });
   });
 
+  it('GET /jobs/:id never exposes the fencing token', async () => {
+    const active: Job = { ...sampleJob, status: 'active', token: 'secret-token' };
+    await build(fakeQueue({ getJob: () => Promise.resolve(active) }).queue);
+    const res = await app.inject({ method: 'GET', url: `/jobs/${ID}` });
+    expect(res.json()).not.toHaveProperty('token');
+    expect(res.body).not.toContain('secret-token');
+  });
+
   it('GET /jobs/:id returns 404 when the job does not exist', async () => {
     await build(fakeQueue({ getJob: () => Promise.resolve(null) }).queue);
     const res = await app.inject({ method: 'GET', url: `/jobs/${ID}` });
