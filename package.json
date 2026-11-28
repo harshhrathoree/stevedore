@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -p packages/shared && tsc -p apps/api",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/queue-core && tsc -p apps/api && tsc -p apps/worker",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -21,7 +21,8 @@
     "test:watch": "vitest",
     "dev:api": "npm run dev -w @stevedore/api",
     "prepare": "husky",
-    "test:int": "vitest run --config vitest.int.config.ts"
+    "test:int": "vitest run --config vitest.int.config.ts",
+    "dev:worker": "npm run dev -w @stevedore/worker"
   },
   "license": "MIT",
   "devDependencies": {
