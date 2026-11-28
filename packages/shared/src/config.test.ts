@@ -24,4 +24,15 @@ describe('loadConfig', () => {
   it('rejects an unknown NODE_ENV', () => {
     expect(() => loadConfig({ NODE_ENV: 'staging' })).toThrow(/NODE_ENV/);
   });
+
+  it('applies worker defaults', () => {
+    const config = loadConfig({});
+    expect(config.WORKER_QUEUE).toBe('default');
+    expect(config.WORKER_CONCURRENCY).toBe(5);
+    expect(config.JOB_RETENTION_SECONDS).toBe(3600);
+  });
+
+  it('rejects a queue name that could break Redis key syntax', () => {
+    expect(() => loadConfig({ WORKER_QUEUE: 'a:b{c}' })).toThrow(/WORKER_QUEUE/);
+  });
 });

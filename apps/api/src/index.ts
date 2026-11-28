@@ -1,4 +1,11 @@
-import { createLogger, createPgPool, createRedis, loadConfig } from '@stevedore/shared';
+import { Queue } from '@stevedore/queue-core';
+import {
+  createLogger,
+  createPgPool,
+  createRedis,
+  installGracefulShutdown,
+  loadConfig,
+} from '@stevedore/shared';
 import { buildApp } from './app.js';
 
 const config = loadConfig();
@@ -14,42 +21,20 @@ pgPool.on('error', (err) => {
   logger.error({ err }, 'postgres pool error');
 });
 
-const app = await buildApp({ logger, redis, pgPool });
+const queue = new Queue(redis, {
+  name: config.WORKER_QUEUE,
+  retentionSeconds: config.JOB_RETENTION_SECONDS,
+});
 
-let shuttingDown = false;
+const app = await buildApp({ logger, redis, pgPool, queue });
 
-/**
- * Graceful shutdown: stop accepting new connections, let in-flight requests
- * finish, close dependencies, then exit. A hard timeout guarantees we never hang.
- * Orchestrators send SIGTERM first and SIGKILL after a grace period.
- */
-async function shutdown(signal: string): Promise<void> {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info({ signal }, 'shutdown started');
-
-  const forceExit = setTimeout(() => {
-    logger.error('shutdown timed out, forcing exit');
-    process.exit(1);
-  }, config.SHUTDOWN_TIMEOUT_MS);
-  forceExit.unref(); // don't let this timer itself keep the process alive
-
-  try {
-    await app.close();
+installGracefulShutdown({
+  logger,
+  timeoutMs: config.SHUTDOWN_TIMEOUT_MS,
+  close: async () => {
+    await app.close(); // stop accepting + drain in-flight requests
     await Promise.all([redis.quit(), pgPool.end()]);
-    logger.info('shutdown complete');
-    process.exit(0);
-  } catch (err) {
-    logger.error({ err }, 'shutdown failed');
-    process.exit(1);
-  }
-}
-
-process.on('SIGTERM', () => void shutdown('SIGTERM'));
-process.on('SIGINT', () => void shutdown('SIGINT'));
-process.on('unhandledRejection', (reason) => {
-  logger.fatal({ reason }, 'unhandled rejection');
-  void shutdown('unhandledRejection');
+  },
 });
 
 await app.listen({ host: config.HOST, port: config.PORT });
