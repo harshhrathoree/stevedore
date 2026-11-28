@@ -20,7 +20,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "dev:api": "npm run dev -w @stevedore/api",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:int": "vitest run --config vitest.int.config.ts"
   },
   "license": "MIT",
   "devDependencies": {

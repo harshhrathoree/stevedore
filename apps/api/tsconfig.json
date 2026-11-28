@@ -2,7 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "paths": { "@stevedore/shared": ["../../packages/shared/src/index.ts"] }
+    "paths": {
+      "@stevedore/shared": ["../../packages/shared/src/index.ts"],
+      "@stevedore/queue-core": ["../../packages/queue-core/src/index.ts"]
+    }
   },
   "include": ["src"]
 }
