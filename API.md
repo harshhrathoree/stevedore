@@ -382,16 +382,55 @@ Run these in order with the API and one worker running. Tick each when the respo
 
 ### Parallelism check
 
-Start two workers (two terminals running `npm run dev:worker`), then:
+Proves that several workers share the queue and that concurrency is capped.
+
+**Before you start**, make sure all three are true, otherwise you will see empty output:
+
+1. `docker compose ps` shows redis and postgres as `healthy`.
+2. The API is running (`npm run dev:api`) and `curl -i $BASE/health/live` returns `200`.
+3. Two workers are running, one per terminal (`npm run dev:worker`).
+
+Set the variables **in the same terminal you run the loop in** (they do not carry over between terminals):
+
+```bash
+BASE=http://localhost:3000
+H='content-type: application/json'
+```
+
+Use long jobs (3 seconds) so you can watch them. Jobs of 200 ms finish before you can look.
 
 ```bash
 for i in $(seq 1 20); do
-  curl -s -o /dev/null -X POST $BASE/jobs -H "$H" -d '{"name":"sleep","payload":{"ms":200}}'
+  curl -sS -o /dev/null -X POST $BASE/jobs -H "$H" -d '{"name":"sleep","payload":{"ms":3000}}'
 done
-curl -s $BASE/queue/stats
+curl -sS $BASE/queue/stats
+sleep 2; curl -sS $BASE/queue/stats
+sleep 3; curl -sS $BASE/queue/stats
+sleep 3; curl -sS $BASE/queue/stats
 ```
 
-Each worker logs `job completed` lines. Together they should log exactly 20, with no duplicates, because the claim script is atomic.
+`-sS` hides the progress bar but still prints errors, so "connection refused" is visible instead of a blank line.
+
+Expected, measured with 2 workers at `WORKER_CONCURRENCY=5`:
+
+| Time | Output                     | Why                                                |
+| ---- | -------------------------- | -------------------------------------------------- |
+| 0 s  | `"waiting":10,"active":10` | 2 workers x 5 loops = 10 jobs run at once, 10 wait |
+| 2 s  | `"waiting":10,"active":10` | First 10 jobs are still sleeping                   |
+| 5 s  | `"waiting":0,"active":10`  | First batch done, second batch of 10 now running   |
+| 8 s  | `"waiting":0,"active":0`   | All 20 done                                        |
+
+Timings can shift by a second. What must hold: `active` never exceeds 10, and it ends at `0`/`0`.
+
+Then count completions: every `job completed` line in the two worker terminals. Together they must total exactly 20, with no job logged twice, because the claim script is atomic. (My run: 10 and 10.)
+
+**If the output is blank**, the call failed. Run `curl -sS $BASE/queue/stats` and read the error:
+
+| Error                                | Cause                                         |
+| ------------------------------------ | --------------------------------------------- |
+| `curl: (7) Failed to connect`        | API not running, or wrong port                |
+| `curl: (3) URL rejected` / no output | `$BASE` is empty in this terminal             |
+| `{"waiting":0,"active":0}` instantly | Jobs already finished, or no jobs were posted |
 
 ## Known limitation (Phase 2 fixes it)
 
