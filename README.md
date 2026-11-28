@@ -11,7 +11,7 @@ A reliable distributed job queue built from scratch in **Node.js + TypeScript**,
 | Phase | Theme                                                    | State    |
 | ----- | -------------------------------------------------------- | -------- |
 | 0     | Foundations (tooling, config, logging, health, CI)       | **Done** |
-| 1     | Core queue (job model, atomic enqueue/claim, worker)     | Planned  |
+| 1     | Core queue (job model, atomic enqueue/claim, worker)     | **Done** |
 | 2     | Reliability (leases, heartbeats, retries, DLQ)           | Planned  |
 | 3     | Scheduling (delay, priority, concurrency, idempotency)   | Planned  |
 | 4     | Durability (Postgres history, reconciliation, query API) | Planned  |
@@ -19,9 +19,11 @@ A reliable distributed job queue built from scratch in **Node.js + TypeScript**,
 | 6     | Chaos and load (k6, kill-worker, restart-Redis)          | Planned  |
 | 7     | Production hardening (auth, images, docs, v1.0)          | Planned  |
 
+**Known limitation after Phase 1:** if a worker is killed mid-job, that job stays `active` forever. Phase 2 (leases and a reaper) fixes this. Until then delivery is not crash-safe.
+
 ## Tech stack
 
-Node 22 LTS, TypeScript (strict, ESM), Fastify 5, Zod, Pino, ioredis, node-postgres, Vitest, ESLint (type-aware), Prettier, Husky + commitlint, Docker Compose, GitHub Actions.
+Node 22 LTS, TypeScript (strict, ESM), Fastify 5, Zod, Pino, ioredis (Lua scripts), node-postgres, Vitest, ESLint (type-aware), Prettier, Husky + commitlint, Docker Compose, GitHub Actions.
 
 ## Quick start
 
@@ -30,39 +32,71 @@ nvm use                      # Node 22 (see .nvmrc)
 npm install
 cp .env.example .env
 docker compose up -d         # Redis + Postgres
-npm run dev:api              # API on http://localhost:3000
-curl localhost:3000/health/ready
+npm run dev:api              # terminal 1: API on http://localhost:3000
+npm run dev:worker           # terminal 2: worker (run several for parallelism)
+
+# submit a job and read it back
+curl -X POST localhost:3000/jobs -H 'content-type: application/json' \
+  -d '{"name":"echo","payload":{"hello":"world"}}'
+curl localhost:3000/jobs/<id>
+curl localhost:3000/queue/stats
 ```
+
+Built-in demo handlers (`apps/worker/src/handlers.ts`): `echo`, `sleep` (`{"ms": 100}`), `boom` (always fails).
+
+## API
+
+| Method | Path            | Result                                                   |
+| ------ | --------------- | -------------------------------------------------------- |
+| POST   | `/jobs`         | `202` + job. Body: `{ "name": string, "payload"?: any }` |
+| GET    | `/jobs/:id`     | `200` job, `404` if unknown or expired                   |
+| GET    | `/queue/stats`  | `{ queue, waiting, active }`                             |
+| GET    | `/health/live`  | Process is alive                                         |
+| GET    | `/health/ready` | `200`, or `503` if Redis/Postgres is down                |
+
+Errors are JSON: `{ "error": "validation_error" \| "not_found" \| "bad_request" \| "internal_error", "message": string }`.
 
 ## Scripts
 
-| Command             | What it does                                  |
-| ------------------- | --------------------------------------------- |
-| `npm run dev:api`   | Run the API with auto-reload (tsx watch)      |
-| `npm run build`     | Compile all packages (`tsc -b`, project refs) |
-| `npm run typecheck` | Type-check without emitting                   |
-| `npm run lint`      | ESLint with strict type-aware rules           |
-| `npm run format`    | Prettier write (`format:check` in CI)         |
-| `npm test`          | Vitest, run once                              |
+| Command              | What it does                                   |
+| -------------------- | ---------------------------------------------- |
+| `npm run dev:api`    | Run the API with auto-reload (tsx watch)       |
+| `npm run dev:worker` | Run a worker with auto-reload                  |
+| `npm run build`      | Compile all packages (`tsc -b`, project refs)  |
+| `npm run typecheck`  | Type-check every package without emitting      |
+| `npm run lint`       | ESLint with strict type-aware rules            |
+| `npm run format`     | Prettier write (`format:check` in CI)          |
+| `npm test`           | Unit tests (no external services)              |
+| `npm run test:int`   | Integration tests (needs Redis on `REDIS_URL`) |
 
 ## Repository map
 
-| Path                                   | Purpose                                                          |
-| -------------------------------------- | ---------------------------------------------------------------- |
-| `apps/api/src/index.ts`                | Process entrypoint: wiring, signal handling, graceful shutdown   |
-| `apps/api/src/app.ts`                  | `buildApp()` factory: creates Fastify with injected dependencies |
-| `apps/api/src/routes/health.ts`        | Liveness and readiness probes                                    |
-| `packages/shared/src/config.ts`        | Zod-validated environment configuration                          |
-| `packages/shared/src/logger.ts`        | Pino structured logger factory                                   |
-| `packages/shared/src/connections.ts`   | Redis and Postgres client factories                              |
-| `tsconfig.base.json`                   | Strict compiler options shared by every package                  |
-| `tsconfig.json`                        | Solution file: project references used by `tsc -b`               |
-| `eslint.config.js`, `.prettierrc.json` | Lint and format rules                                            |
-| `vitest.config.ts`                     | Test runner config                                               |
-| `.husky/`, `commitlint.config.js`      | Git hooks: lint-staged on commit, Conventional Commits enforced  |
-| `docker-compose.yml`                   | Local Redis (AOF on) and Postgres                                |
-| `.github/workflows/ci.yml`             | CI: lint, format, typecheck, test, build                         |
-| `docs/learn/`                          | Per-phase learning notes                                         |
+| Path                                   | Purpose                                                                    |
+| -------------------------------------- | -------------------------------------------------------------------------- |
+| `packages/queue-core/src/job.ts`       | Job type, status list and `parseJob` (Redis strings -> typed Job via Zod)  |
+| `packages/queue-core/src/keys.ts`      | Redis key layout and queue-name validation (hash tags)                     |
+| `packages/queue-core/src/scripts.ts`   | The Lua scripts: atomic enqueue, claim, finish                             |
+| `packages/queue-core/src/queue.ts`     | `Queue` class: typed facade over the scripts                               |
+| `packages/queue-core/src/*.test.ts`    | Unit tests; `queue.int.test.ts` runs against real Redis                    |
+| `packages/shared/src/config.ts`        | Zod-validated environment configuration                                    |
+| `packages/shared/src/logger.ts`        | Pino structured logger factory                                             |
+| `packages/shared/src/connections.ts`   | Redis and Postgres client factories                                        |
+| `packages/shared/src/shutdown.ts`      | Reusable graceful shutdown (used by API and worker)                        |
+| `apps/api/src/index.ts`                | API entrypoint: wiring and shutdown                                        |
+| `apps/api/src/app.ts`                  | `buildApp()` factory + central error handler                               |
+| `apps/api/src/routes/health.ts`        | Liveness and readiness probes                                              |
+| `apps/api/src/routes/jobs.ts`          | Submit job, get job, queue stats                                           |
+| `apps/worker/src/index.ts`             | Worker entrypoint: wiring and shutdown                                     |
+| `apps/worker/src/worker.ts`            | `Worker` class: concurrent claim -> handle -> ack loops                    |
+| `apps/worker/src/handlers.ts`          | Job-name -> function registry (demo handlers)                              |
+| `tsconfig.base.json`, `tsconfig.json`  | Strict compiler options; project-reference solution file                   |
+| `eslint.config.js`, `.prettierrc.json` | Lint and format rules                                                      |
+| `vitest.config.ts`                     | Unit test config                                                           |
+| `vitest.int.config.ts`                 | Integration test config (serial, real Redis)                               |
+| `.husky/`, `commitlint.config.js`      | Git hooks: lint-staged on commit, Conventional Commits enforced            |
+| `docker-compose.yml`                   | Local Redis (AOF on) and Postgres                                          |
+| `.github/workflows/ci.yml`             | CI with a Redis service: lint, format, typecheck, unit, integration, build |
+| `docs/learn/`                          | Per-phase learning notes                                                   |
 
 See [FLOW.md](FLOW.md) for how the pieces interact at runtime.
 
