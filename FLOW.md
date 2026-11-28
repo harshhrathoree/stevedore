@@ -6,6 +6,8 @@ How the system runs and why each file exists. Updated after every phase.
 
 Jobs can be submitted over HTTP, are stored in Redis, and are claimed and executed by one or more worker processes. A job moves `waiting -> active -> completed | failed`. There are no retries and no crash recovery yet (Phase 2).
 
+For request and response formats see [API.md](API.md).
+
 ## Components
 
 ```mermaid
